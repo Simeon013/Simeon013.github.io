@@ -153,6 +153,7 @@ import '@fontsource/chakra-petch/700.css';
       <p>Elle monte chaque jour où tu termines la grille du jour le jour même, et repart de zéro si tu sautes un jour.</p></section>
     <section><h4>Ton pseudo</h4>
       <ul>
+        <li>À ta première grille terminée, le jeu te donne un pseudo de Noël (par exemple « Flocon 427 ») pour que ton temps apparaisse tout de suite au classement. Tu peux le changer quand tu veux, sur l'écran de victoire.</li>
         <li>Il est visible par tous dans le classement, et n'appartient qu'à toi. Pas de numéro de téléphone.</li>
         <li>Pas de compte : ton pseudo, tes temps et ta flamme sont gardés sur ce téléphone, dans ce navigateur. Ils restent tant que tu joues ici, mais disparaissent si tu effaces les données du site ou changes de navigateur.</li>
       </ul></section>
@@ -186,6 +187,7 @@ import '@fontsource/chakra-petch/700.css';
     <div class="gros-temps" id="vic-temps">0:00</div>
     <span class="badge-indices" id="vic-indices"></span>
     <p style="margin:0;color:var(--doux)" id="vic-detail"></p>
+    <p class="pied" id="nom-auto" style="margin:0" hidden></p>
     <form class="nom" id="f-nom">
       <input id="nom" maxlength="16" placeholder="Ton pseudo pour le classement" autocomplete="nickname">
       <button class="btn" type="submit">OK</button>
@@ -810,13 +812,13 @@ async function gagner() {
     $("vic-indices").textContent = indicesPris ? `${indicesPris} indice${indicesPris > 1 ? "s" : ""} utilisé${indicesPris > 1 ? "s" : ""} (+${indicesPris * 5} s)` : "Sans indice !";
     $("vic-indices").classList.toggle("sans", !indicesPris);
     $("vic-detail").textContent = nouveau ? (ancien ? `Nouveau record ! (avant : ${fmt(ancien)})` : "Premier temps enregistré sur cet appareil.") : `Ton record reste ${fmt(ancien)}.`;
-    $("nom").value = memoire.nom || "";
-    $("f-nom").hidden = !!memoire.nom;
+    afficherFormulaireNom();
     officiel.then((r) => {
       if (r && r.temps_ms) {
         $("vic-temps").textContent = fmt(r.temps_ms);
         memoire.records[niv.jour] = Math.round(Math.min(r.temps_ms, ancien || Infinity)); ecrire(memoire);
       }
+      afficherFormulaireNom();                       // le pseudo donné d'office arrive avec la réponse du serveur
       afficherClassement();
     });
     const suivant = niv.jour === 0 ? ENTRAINEMENTS.find((n) => n.niveau === niv.niveau + 1)
@@ -855,7 +857,8 @@ function raisonNonClasse(r) {
   essaiLibre = r && r.raison === "essai libre";
   organisateur = r && r.raison === "organisateur";
   if (r && (r.raison === "nom pris" || r.raison === "nom refusé" || r.raison === "numéro")) {
-    memoire.nom = ""; ecrire(memoire);
+    memoire.nom = ""; memoire.nomAuto = false; ecrire(memoire);
+    $("nom-auto").hidden = true;
     $("f-nom").hidden = false; $("nom").value = "";
     $("nom").placeholder = textePseudo(r.raison);
   }
@@ -865,11 +868,36 @@ async function terminerPartie() {
   try {
     const id = await partie;
     if (!id) return null;
+    await pseudoAuto();
     const r = await appel("avent_terminer", { p_partie: id, p_appareil: appareil(), p_chemin: chemin, p_nom: memoire.nom || null });
     partieFinie = id;
     raisonNonClasse(r);
     return r;
   } catch (e) { return null; }
+}
+// Siméon (08/12) : presque personne ne choisissait de pseudo, et le classement restait vide. Le jeu en donne un d'office,
+// à la première grille du jour terminée ; le joueur peut le changer sur l'écran de victoire. (« Lutin » est réservé aux personnages.)
+const MOTS_PSEUDO = ["Flocon", "Renne", "Sapin", "Étoile", "Grelot", "Houx", "Bougie", "Cadeau", "Traîneau", "Boule", "Givre", "Comète"];
+async function pseudoAuto() {
+  if (memoire.nom || APERCU) return;
+  for (let essai = 0; essai < 4; essai++) {
+    const v = MOTS_PSEUDO[Math.floor(Math.random() * MOTS_PSEUDO.length)] + " " + (10 + Math.floor(Math.random() * 990));
+    try {
+      memoire.nom = await appel("avent_choisir_nom", { p_appareil: appareil(), p_nom: v });
+      memoire.nomAuto = true; ecrire(memoire);
+      return;
+    } catch (e) {
+      if (e.message !== "nom pris") return;          // pas de connexion, ou autre refus : on réessaiera à la prochaine grille
+    }
+  }
+}
+function afficherFormulaireNom() {
+  const auto = !!(memoire.nom && memoire.nomAuto);
+  $("nom").value = auto ? "" : memoire.nom || "";
+  $("nom").placeholder = auto ? "Choisis ton propre pseudo" : "Ton pseudo pour le classement";
+  $("nom-auto").hidden = !auto;
+  $("nom-auto").textContent = auto ? `Ton pseudo au classement : ${memoire.nom}. Tu peux le changer :` : "";
+  $("f-nom").hidden = !!memoire.nom && !auto;
 }
 async function classerPartie() {                     // le pseudo choisi après la victoire : on classe la partie déjà vérifiée
   if (!partieFinie || !memoire.nom) return;
@@ -980,8 +1008,10 @@ $("f-nom").addEventListener("submit", async (e) => {
     memoire.nom = v;                                 // pas de connexion : on garde le pseudo, il partira plus tard
   }
   bouton.disabled = false;
+  memoire.nomAuto = false;
   ecrire(memoire);
   $("f-nom").hidden = true;
+  $("nom-auto").hidden = true;
   await classerPartie();
   afficherClassement();
 });
